@@ -1081,3 +1081,21 @@ a.btn { text-decoration: none; color: inherit; }
 .folder { position: relative; }
 .folder-del { position: absolute; top: 4px; right: 44px; }
 @media (hover: none) { .lib-del { opacity: .7; } }
+
+/* Secciones entre las áreas de una zona */
+.area-section {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 6px; padding: 8px 10px;
+  border-left: 5px solid #ffc220; border-radius: 8px; background: #fffbeb;
+  color: #1e3a9a; cursor: grab; user-select: none;
+}
+.area-section .section-title { flex: 1; min-width: 0; font-weight: 800; font-size: 15px; padding: 2px 4px; border-radius: 6px; outline: none; cursor: text; user-select: text; }
+.area-section .section-title:focus { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.area-section .grip { color: #b08900; cursor: grab; letter-spacing: -2px; }
+.area-section .title-tag { font-size: 11px; color: #8a6d00; }
+.area-section .icon-btn { width: 26px; height: 26px; }
+.area-section.is-hidden { opacity: .5; }
+.area-item.drag-source { opacity: .35; }
+.area-btn { cursor: pointer; }
+.section-add { border-color: #f5c542; color: #8a6d00; }

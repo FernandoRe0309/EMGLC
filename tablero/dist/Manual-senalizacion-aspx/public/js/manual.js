@@ -198,6 +198,12 @@ function uniqueId(set, name) {
   return id;
 }
 
+// Una sección sin áreas visibles debajo no se muestra.
+function dropEmptySections(list) {
+  return list.filter((a, i) => a.kind !== 'section' || (list[i + 1] && list[i + 1].kind !== 'section'));
+}
+const realAreas = (z) => z.areas.filter((a) => a.kind !== 'section');
+
 // Acepta tablero.json versión 4 (zonas) y versiones anteriores (secciones).
 function normalize(raw) {
   const fmtIds = new Set();
@@ -233,7 +239,9 @@ function normalize(raw) {
           id: uniqueId(zoneIds, z.name || 'zona'),
           name: String(z.name || 'Zona'),
           blocks: (z.blocks || []).map(normalizeBlock),
-          areas: (z.areas || []).filter((a) => !a.hidden).map((a) => {
+          areas: dropEmptySections((z.areas || []).filter((a) => !a.hidden).map((a) => {
+            // Sección: título que agrupa las áreas que siguen (ej. Abarrotes, Perecederos).
+            if (a.kind === 'section') return { kind: 'section', id: 'seccion:' + String(a.id || a.name), name: String(a.name || '') };
             const all = (a.spaces || []).filter((sp) => !sp.hidden).map((sp) => (sp.kind === 'title'
               ? { kind: 'title', title: String(sp.title || '') }
               : { title: String(sp.title || ''), text: String(sp.text || '').trim(), badge: spaceBadge(sp.badge), src: imgSrc(sp.image) }));
@@ -245,7 +253,7 @@ function normalize(raw) {
               checklist: all,                                          // el checklist incluye todos los espacios visibles
               spaces: panel.showEmpty ? all : all.filter((sp) => sp.kind === 'title' || sp.src), // el panel puede ocultar los pendientes
             };
-          }),
+          })),
         };
       }),
     };
@@ -299,7 +307,7 @@ function route({ quiet = false } = {}) {
   const fmt = fid && data.formats.find((f) => f.id === fid);
   if (!fmt) { lastFormatId = null; renderHome(); if (!quiet) { window.scrollTo(0, 0); homeConsiderations(); } return; }
   const zone = fmt.zones.find((z) => z.id === zid) || fmt.zones[0] || null;
-  const area = zone && zone.areas.find((a) => a.id === aid) || null;
+  const area = zone && realAreas(zone).find((a) => a.id === aid) || null;
   const firstOpen = lastFormatId !== fmt.id;
   lastFormatId = fmt.id;
   renderFormat(fmt, zone, area);
@@ -399,12 +407,12 @@ function renderFormat(f, zone, area) {
     const items = list.filter((b) => b.pos === pos);
     return items.length ? `<div class="blocks">${items.map(blockHtml).join('')}</div>` : '';
   };
-  const zoneSub = zone.areas.length || zone.blocks.length ? '' : 'Aún no hay áreas en esta sección.';
+  const zoneSub = realAreas(zone).length || zone.blocks.length ? '' : 'Aún no hay áreas en esta sección.';
   box.innerHTML = `
     <h2 class="zone-title">${esc(zone.name)}</h2>
     ${notes(zone.blocks, 'top')}
     ${zoneSub ? `<p class="zone-sub">${zoneSub}</p>` : ''}
-    ${zone.areas.length ? `<div class="areas">${zone.areas.map((a) =>
+    ${realAreas(zone).length ? `<div class="areas">${zone.areas.map((a) => a.kind === 'section' ? `<h3 class="area-section">${esc(a.name)}</h3>` :
       `<a class="area${area && a.id === area.id ? ' active' : ''}" href="${link(f.id, zone.id, a.id)}">${esc(a.name)}</a>`).join('')}</div>` : ''}
     ${notes(zone.blocks, 'bottom')}
     ${area ? `<div id="areaDetail" class="area-detail">
@@ -465,9 +473,9 @@ function renderToolbar(f) {
 
 /* ---------- Checklist para imprimir o guardar como PDF ---------- */
 function openChecklist(f) {
-  const rows = f.zones.filter((z) => z.areas.length).map((z) => `
+  const rows = f.zones.filter((z) => realAreas(z).length).map((z) => `
     <h2>${esc(z.name)}</h2>
-    ${z.areas.map((a) => `
+    ${z.areas.map((a) => a.kind === 'section' ? `<h3 class="sec">${esc(a.name)}</h3>` : `
       <table>
         <thead><tr><th colspan="5">${esc(a.name)}</th></tr>
           <tr><th class="n">#</th><th class="ph">Referencia</th><th>Señalización</th><th class="c">Cumple</th><th class="c">No cumple</th></tr></thead>
@@ -484,7 +492,7 @@ function openChecklist(f) {
 <style>
 body{font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#1b2330;margin:24px}
 header{border-bottom:4px solid #ffc220;padding-bottom:10px;margin-bottom:12px}
-h1{margin:0;font-size:20px;color:#1f4fd6}h2{font-size:16px;color:#1e3a9a;margin:20px 0 6px;break-after:avoid}
+h1{margin:0;font-size:20px;color:#1f4fd6}h2{font-size:16px;color:#1e3a9a;margin:20px 0 6px;break-after:avoid}h3.sec{margin:14px 0 6px;padding:6px 10px;font-size:14px;color:#1e3a9a;background:#fffbeb;border-left:4px solid #ffc220;break-after:avoid}
 .fields{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 24px;margin:10px 0 4px}
 .fields div{border-bottom:1px solid #8a94a6;padding-top:16px;font-size:12px;color:#5d6878}
 table{width:100%;border-collapse:collapse;margin:6px 0 12px;break-inside:auto}

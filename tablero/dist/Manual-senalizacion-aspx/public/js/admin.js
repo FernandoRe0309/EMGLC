@@ -199,6 +199,11 @@ const ui = { query: '', onlyUnplaced: false, collapsedFolders: new Set() };
 const newSpace = (title, imageId = null) => ({ id: uid(), title, imageId, hidden: false, text: '', badge: '' });
 const newArea = (name, spaces) => ({ id: uid(), name, note: '', hidden: false, blocks: [], spaces: spaces || (DEFAULT_SPACES[name] || []).map((t) => newSpace(t)) });
 const newZone = (name, areas = []) => ({ id: uid(), name, hidden: false, blocks: [], areas });
+// Secciones (kind: 'section'): títulos entre los botones de las áreas de una zona para
+// agruparlas (ej. Abarrotes, Perecederos). Van en la misma lista que las áreas y se arrastran.
+const isSection = (a) => a && a.kind === 'section';
+const newSection = (name = 'Nueva sección') => ({ id: uid(), kind: 'section', name, hidden: false, note: '', blocks: [], spaces: [] });
+const areasOf = (z) => z.areas.filter((a) => !isSection(a));
 const newZones = () => DEFAULT_ZONES.map((z) => {
   const zone = newZone(z.name, z.areas.map((a) => newArea(a)));
   // Protección Civil empieza con las notas de ejemplo de la guía.
@@ -290,7 +295,7 @@ function setActiveFormat(id) {
 
 const activeZone = () => board.zones.find((z) => z.id === board.activeZoneId) || null;
 const activeArea = () => { const z = activeZone(); return (z && z.areas.find((a) => a.id === board.activeAreaId)) || null; };
-const allAreas = (f = board) => f.zones.flatMap((z) => z.areas.map((area) => ({ zone: z, area })));
+const allAreas = (f = board) => f.zones.flatMap((z) => areasOf(z).map((area) => ({ zone: z, area })));
 // Los títulos (kind: 'title') van entre los recuadros para agruparlos; no son señalización.
 const isTitle = (s) => s && s.kind === 'title';
 const signsOf = (a) => a.spaces.filter((s) => !isTitle(s));
@@ -527,10 +532,20 @@ function renderZonePanel() {
     ${blocksEditHtml('zone', zone.blocks, 'top')}
     <div class="area-grid">
       ${zone.areas.map((a) => {
-        return `<button type="button" class="area-btn${area && a.id === area.id ? ' active' : ''}${a.hidden ? ' is-hidden' : ''}${remoteChanged(a.id) ? ' remote-changed' : ''}" data-area="${a.id}" data-drop-area="${a.id}">${teamTag('areaId', a.id)}
+        if (isSection(a)) {
+          return `<div class="area-item area-section${a.hidden ? ' is-hidden' : ''}${remoteChanged(a.id) ? ' remote-changed' : ''}" data-item-id="${a.id}">
+            <span class="grip" title="Arrastra para mover la sección">⋮⋮</span>
+            <div class="section-title" contenteditable="true" spellcheck="true" data-section-title>${escapeHtml(a.name)}</div>
+            <span class="title-tag">Sección</span>
+            <button type="button" class="icon-btn eye${a.hidden ? ' off' : ''}" data-section-action="toggle" title="${a.hidden ? 'Mostrar esta sección en el manual' : 'Ocultar esta sección en el manual'}">${a.hidden ? ICON_EYE_OFF : ICON_EYE}</button>
+            <button type="button" class="icon-btn danger" data-section-action="delete" title="Eliminar sección (las áreas se conservan)">${ICON_TRASH}</button>
+          </div>`;
+        }
+        return `<button type="button" class="area-item area-btn${area && a.id === area.id ? ' active' : ''}${a.hidden ? ' is-hidden' : ''}${remoteChanged(a.id) ? ' remote-changed' : ''}" data-area="${a.id}" data-drop-area="${a.id}" data-item-id="${a.id}">${teamTag('areaId', a.id)}
           <span>${escapeHtml(a.name)}</span>${a.hidden ? '<small>Oculta</small>' : ''}</button>`;
       }).join('')}
       <button type="button" class="area-add" data-area-action="add">+ Área</button>
+      <button type="button" class="area-add section-add" data-area-action="add-section">+ Sección</button>
       ${pasteButtonHtml('area')}
     </div>
     ${blocksEditHtml('zone', zone.blocks, 'bottom')}
@@ -718,14 +733,15 @@ let drag = null;
 
 function onPointerDown(e) {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
-  if (e.target.closest('button, input, select, label, [contenteditable="true"]')) return;
-  const src = e.target.closest('.lib-item, .card');
+  const ctl = e.target.closest('button, input, select, label, [contenteditable="true"]');
+  if (ctl && !ctl.classList.contains('area-btn')) return;
+  const src = e.target.closest('.lib-item, .card, .area-item');
   if (!src) return;
 
   drag = {
     src,
-    kind: src.classList.contains('card') ? 'card' : 'lib',
-    id: src.dataset.cardId || src.dataset.imageId,
+    kind: src.classList.contains('card') ? 'card' : src.classList.contains('area-item') ? 'area' : 'lib',
+    id: src.dataset.cardId || src.dataset.itemId || src.dataset.imageId,
     x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
     touch: e.pointerType !== 'mouse',
     active: false, timer: null, target: null, hoverEl: null, placeholder: null, ghost: null, raf: 0,
@@ -754,7 +770,7 @@ function onPointerMove(e) {
 // En táctil, impedir el desplazamiento de la página una vez que el arrastre empezó.
 window.addEventListener('touchmove', (e) => { if (drag && drag.active) e.preventDefault(); }, { passive: false });
 window.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
-document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.lib-item, .card')) e.preventDefault(); });
+document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.lib-item, .card, .area-item')) e.preventDefault(); });
 
 function startDrag() {
   drag.active = true;
@@ -762,7 +778,11 @@ function startDrag() {
   document.activeElement?.blur?.();
 
   let img, label;
-  if (drag.kind === 'card') {
+  if (drag.kind === 'area') {
+    const z = activeZone();
+    const it = z && z.areas.find((x) => x.id === drag.id);
+    label = it ? it.name : '';
+  } else if (drag.kind === 'card') {
     const f = findSpace(drag.id);
     img = f && f.space.imageId && images.get(f.space.imageId);
     label = f ? f.space.title : '';
@@ -778,7 +798,7 @@ function startDrag() {
 
   drag.placeholder = document.createElement('div');
   drag.placeholder.className = 'placeholder';
-  if (drag.kind === 'card') drag.src.classList.add('drag-source'); // queda atenuado en su lugar
+  if (drag.kind === 'card' || drag.kind === 'area') drag.src.classList.add('drag-source'); // queda atenuado en su lugar
   if (navigator.vibrate && drag.touch) navigator.vibrate(12);
   moveGhost();
   updateTarget();
@@ -818,6 +838,20 @@ function setHover(el, cls = 'drop-hover') {
 
 function updateTarget() {
   const el = document.elementFromPoint(drag.x, drag.y);
+  if (drag.kind === 'area') {
+    // Mover un área o una sección entre los botones de la zona: una barra azul marca dónde caerá.
+    const grid = el && el.closest('.area-grid');
+    if (!grid) { hideDropMarker(); setHover(null); drag.target = null; return; }
+    setHover(null);
+    let before = null;
+    for (const c of grid.querySelectorAll('.area-item:not(.drag-source)')) {
+      const r = c.getBoundingClientRect();
+      if (drag.y < r.top || (drag.y <= r.bottom && drag.x < r.left + r.width / 2)) { before = c; break; }
+    }
+    showDropMarker(before || grid.querySelector('.area-add'));
+    drag.target = { areaMove: true, before: before ? before.dataset.itemId : null };
+    return;
+  }
   // Una foto de la biblioteca sobre cualquier parte de un espacio se asigna a ese espacio.
   const overCard = drag.kind === 'lib' && el && el.closest('.dropzone .card');
   const slot = overCard && overCard.querySelector('.slot');
@@ -921,6 +955,18 @@ function onPointerUp(e) {
 
   let index = null;
   const t = d.target;
+  if (d.kind === 'area') {
+    cleanupDrag();
+    const z = activeZone();
+    if (!t || !z) return;
+    const from = z.areas.findIndex((x) => x.id === d.id);
+    if (from === -1) return;
+    const [it] = z.areas.splice(from, 1);
+    const to = t.before ? z.areas.findIndex((x) => x.id === t.before) : -1;
+    z.areas.splice(to === -1 ? z.areas.length : to, 0, it);
+    commit();
+    return;
+  }
   if (t && t.zone && d.kind === 'card') {
     const cards = [...t.zone.querySelectorAll('.card:not(.drag-source)')];
     index = t.before ? cards.indexOf(t.before) : cards.length;
@@ -962,7 +1008,7 @@ function setupFileDrop() {
 const viewer = { kind: null, id: null };
 
 function areaOptions(selectedId) {
-  return board.zones.map((z) => `<optgroup label="${escapeHtml(z.name)}">${z.areas.map((a) =>
+  return board.zones.map((z) => `<optgroup label="${escapeHtml(z.name)}">${areasOf(z).map((a) =>
     `<option value="${a.id}" ${a.id === selectedId ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}</optgroup>`).join('');
 }
 
@@ -1041,6 +1087,7 @@ async function exportCatalog() {
     if (!z.areas.length) continue;
     body += `<h2>${escapeHtml(z.name)}</h2>`;
     for (const a of z.areas) {
+      if (isSection(a)) { if (!a.hidden) body += `<h3 class="gt">${escapeHtml(a.name)}</h3>`; continue; }
       body += `<section><h3>${escapeHtml(a.name)}</h3><p class="note">${escapeHtml(a.note || defaultNote(a.name))}</p><div class="g">`;
       for (const s of a.spaces) {
         if (isTitle(s)) { if (!s.hidden) body += `<h4 class="gt">${escapeHtml(s.title)}</h4>`; continue; }
@@ -1075,7 +1122,7 @@ function formatToJson(f) {
     id: f.id, name: f.name, subtitle: f.subtitle, color: f.color, banner: f.banner || null, logo: f.logo || null, hidden: !!f.hidden, panel: f.panel, blocks: f.blocks || [],
     zones: f.zones.map((z) => ({
       id: z.id, name: z.name, hidden: !!z.hidden, blocks: z.blocks || [],
-      areas: z.areas.map((a) => ({ id: a.id, name: a.name, note: a.note || '', hidden: !!a.hidden, blocks: a.blocks || [], spaces: a.spaces.map((s) => (isTitle(s) ? { id: s.id, kind: 'title', title: s.title, hidden: !!s.hidden } : { id: s.id, title: s.title, image: s.imageId || null, hidden: !!s.hidden, text: s.text || '', badge: spaceBadge(s.badge) })) })),
+      areas: z.areas.map((a) => (isSection(a) ? { id: a.id, kind: 'section', name: a.name, hidden: !!a.hidden } : { id: a.id, name: a.name, note: a.note || '', hidden: !!a.hidden, blocks: a.blocks || [], spaces: a.spaces.map((s) => (isTitle(s) ? { id: s.id, kind: 'title', title: s.title, hidden: !!s.hidden } : { id: s.id, title: s.title, image: s.imageId || null, hidden: !!s.hidden, text: s.text || '', badge: spaceBadge(s.badge) })) })),
     })),
   };
 }
@@ -1101,6 +1148,7 @@ function formatFromJsonRaw(f) {
     panel: f.panel,
     zones: f.zones.map((z) => {
       const zone = newZone(String(z.name || 'Zona'), (z.areas || []).map((a) => {
+        if (a && a.kind === 'section') { const sec = newSection(String(a.name || 'Sección')); if (a.id) sec.id = String(a.id); sec.hidden = !!a.hidden; return sec; }
         const area = newArea(String(a.name || 'Área'), (a.spaces || []).map((s) => {
           const sp = newSpace(String(s.title || 'Espacio'), s.image ? String(s.image) : null);
           if (s.id) sp.id = String(s.id);
@@ -1287,6 +1335,7 @@ async function buildPlan(pubRefs = new Map(), liveFiles = new Map()) {
       const areaNames = new Set();
       const areas = [];
       for (const a of z.areas) {
+        if (isSection(a)) { areas.push({ id: a.id, kind: 'section', name: a.name, hidden: !!a.hidden }); continue; }
         const aname = uniq(areaNames, SP.safeName(a.name) || 'Área');
         const folder = `${fname}/${zname}/${aname}`;
         const spaces = [];
@@ -2189,14 +2238,14 @@ function renderPanelZones() {
         <button type="button" class="icon-btn danger" data-zone-remove title="Eliminar zona">${ICON_TRASH}</button>
       </div>
       <div class="pe-areas">
-        ${z.areas.map((a, ai) => `
+        ${z.areas.map((a, ai) => (isSection(a) ? '' : `
           <div class="pe-row pe-area${a.hidden ? ' off' : ''}" data-pe-area="${a.id}">
             <label class="pe-check" title="Mostrar esta área"><input type="checkbox" data-area-field="visible" ${a.hidden ? '' : 'checked'}></label>
             <div class="pe-main"><input data-area-field="name" value="${escapeHtml(a.name)}" maxlength="80" aria-label="Nombre del área"></div>
             <button type="button" class="icon-btn" data-area-move="-1" ${ai === 0 ? 'disabled' : ''} title="Subir">↑</button>
             <button type="button" class="icon-btn" data-area-move="1" ${ai === z.areas.length - 1 ? 'disabled' : ''} title="Bajar">↓</button>
             <button type="button" class="icon-btn danger" data-area-remove title="Eliminar área">${ICON_TRASH}</button>
-          </div>`).join('')}
+          </div>`)).join('')}
         <button type="button" class="pe-add" data-area-add>+ Agregar área a ${escapeHtml(z.name)}</button>
       </div>
     </div>`).join('') || '<p class="muted small">Este formato no tiene zonas.</p>';
@@ -2306,7 +2355,7 @@ function setupPanelEditor() {
     } else if (t.closest('[data-zone-remove]')) {
       const z = zoneOf(t);
       const n = z.areas.reduce((k, a) => k + a.spaces.length, 0);
-      if ((z.areas.length || n) && !confirm(`¿Eliminar la zona "${z.name}" con ${plural(z.areas.length, 'área', 'áreas')} y ${plural(n, 'espacio', 'espacios')}?`)) return;
+      if ((z.areas.length || n) && !confirm(`¿Eliminar la zona "${z.name}" con ${plural(areasOf(z).length, 'área', 'áreas')} y ${plural(n, 'espacio', 'espacios')}?`)) return;
       draft.zones.splice(draft.zones.indexOf(z), 1);
     } else if (t.closest('[data-area-move]')) {
       const z = zoneOf(t); const a = areaOf(t); const i = z.areas.indexOf(a); const j = i + Number(t.closest('[data-area-move]').dataset.areaMove);
@@ -2610,7 +2659,7 @@ function setupBoardUI() {
       else if (za.dataset.zoneAction === 'right' && i < board.zones.length - 1) [board.zones[i + 1], board.zones[i]] = [board.zones[i], board.zones[i + 1]];
       else if (za.dataset.zoneAction === 'delete') {
         const n = zone.areas.reduce((k, a) => k + a.spaces.length, 0);
-        if (!confirm(`¿Eliminar la zona "${zone.name}" con ${plural(zone.areas.length, 'área', 'áreas')} y ${plural(n, 'espacio', 'espacios')}?`)) return;
+        if (!confirm(`¿Eliminar la zona "${zone.name}" con ${plural(areasOf(zone).length, 'área', 'áreas')} y ${plural(n, 'espacio', 'espacios')}?`)) return;
         board.zones.splice(i, 1);
         board.activeZoneId = board.zones[Math.max(0, i - 1)]?.id || null;
         board.activeAreaId = null;
@@ -2619,6 +2668,24 @@ function setupBoardUI() {
       return;
     }
 
+    const sa2 = e.target.closest('[data-section-action]');
+    if (sa2 && zone) {
+      const sec = zone.areas.find((x) => x.id === sa2.closest('[data-item-id]').dataset.itemId);
+      if (!sec) return;
+      if (sa2.dataset.sectionAction === 'toggle') sec.hidden = !sec.hidden;
+      else if (sa2.dataset.sectionAction === 'delete') zone.areas.splice(zone.areas.indexOf(sec), 1);
+      commit();
+      return;
+    }
+    if (e.target.closest('[data-area-action="add-section"]') && zone) {
+      const sec = newSection();
+      zone.areas.push(sec);
+      commit();
+      const el = document.querySelector(`[data-item-id="${sec.id}"] [data-section-title]`);
+      if (el) { el.focus(); document.getSelection().selectAllChildren(el); }
+      toast('Sección agregada al final. Arrástrala a su lugar.');
+      return;
+    }
     const aa = e.target.closest('[data-area-action]');
     if (aa && zone) {
       const area = activeArea();
@@ -2726,6 +2793,11 @@ function setupBoardUI() {
       if (text !== (f.space.text || '')) { f.space.text = text; saveBoard(); }
       t.textContent = text;
       t.classList.toggle('has-text', !!text);
+    } else if (t.matches('[data-section-title]') && zone) {
+      const sec = zone.areas.find((x) => x.id === t.closest('[data-item-id]').dataset.itemId);
+      if (!sec) return;
+      if (cancel || !value) { t.textContent = sec.name; return; }
+      if (value !== sec.name) { sec.name = value; commit(); }
     } else if (t.matches('[data-space-title]')) {
       const f = findSpace(t.closest('.card').dataset.cardId);
       if (!f) return;
